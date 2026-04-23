@@ -1,0 +1,64 @@
+
+services:
+
+
+  bot:
+    build: ./bot
+    container_name: tg_file_bot
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy   # ждём, пока Postgres поднимется
+      api:
+        condition: service_started
+    volumes:
+      - bot_tmp:/tmp/bot_downloads   # временная папка для скачанных файлов
+    networks:
+      - internal
+
+  # ☁️  FastAPI — «облако» для файлов > 50 МБ
+  api:
+    build: ./api
+    container_name: tg_file_api
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8000:8000"                  # доступно снаружи для скачивания
+    volumes:
+      - file_storage:/storage        # постоянное хранилище файлов
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 🗄️  PostgreSQL — журнал всех скачиваний
+  db:
+    image: postgres:16-alpine
+    container_name: tg_file_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pg_data:        # данные Postgres переживают перезапуск
+  file_storage:   # хранилище загруженных файлов
+  bot_tmp:        # временные файлы бота
+
+networks:
+  internal:
+    driver: bridge  # контейнеры видят друг друга, снаружи — только порт 8000
